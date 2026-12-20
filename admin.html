@@ -47,6 +47,19 @@
       transition: border-color 0.2s;
     }
     #pinInput:focus { border-color: #6366f1; }
+    .size-hint { color: #6b7280; font-size: 0.8rem; margin-top: 8px; }
+    .size-check { font-size: 0.82rem; margin-top: 6px; }
+    .size-check.ok { color: #059669; }
+    .size-check.err { color: #dc2626; }
+    .banner-card.bad-size { outline: 3px solid #dc2626; }
+    .needs-fix { margin: 8px 0; padding: 12px 14px; background: #fef2f2; border: 1px solid #fca5a5; border-radius: 10px; color: #991b1b; font-size: 0.88rem; }
+    .needs-fix strong, .needs-fix span { display: block; margin-bottom: 6px; }
+    .needs-fix button { padding: 8px 14px; border: 0; border-radius: 8px; background: #dc2626; color: #fff; cursor: pointer; font-weight: 600; }
+    .confirm-row { gap: 8px; align-items: center; margin-top: 8px; font-size: 0.88rem; cursor: pointer; }
+    .new-preview-wrap img[data-role="newPreview"] { width: 565px; max-width: 100%; max-height: none; height: auto; }
+    .fit-row span { align-self: center; color: #6b7280; font-size: 0.82rem; }
+    .fit-row { gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+    .fit-row button { padding: 8px 12px; border: 1px solid #d1d5db; border-radius: 8px; background: #fff; cursor: pointer; font-size: 0.85rem; }
     #pinError { color: #ef4444; font-size: 0.85rem; margin-top: 10px; min-height: 20px; }
     .btn-primary {
       margin-top: 16px;
@@ -432,6 +445,12 @@
           <div class="current-preview">
             <img data-role="preview" src="${imgUrl}?t=${Date.now()}" data-base="${imgUrl}" alt="${slot.title}" />
             <div class="label">Aktualny banner</div>
+            <div class="size-check" data-role="currentSize"></div>
+            <div class="needs-fix" data-role="needsFix" style="display:none;">
+              <strong>Ten banner wymaga zmiany na ${BANNER.w * 2} × ${BANNER.h * 2} px</strong>
+              <span data-role="needsFixMsg"></span>
+              <button type="button" data-role="fixCurrent">Przerób obecny banner</button>
+            </div>
             <div class="current-link">${slot.currentLabel} <span data-role="current">${currentValue || "—"}</span></div>
           </div>
           <div class="banner-form">
@@ -446,9 +465,19 @@
                 <span class="file-name" data-role="fileName">nie wybrano</span>
                 <input type="file" id="file_${activeBrand}_${slot.id}" data-role="file" accept="image/png,image/jpeg,image/gif" />
               </div>
+              <div class="size-hint">Najlepszy rozmiar: <strong>${BANNER.w * 2} × ${BANNER.h * 2} px</strong> (PNG lub JPG). Inny rozmiar panel przerobi sam — sprawdź wtedy podgląd przed zapisem.</div>
+              <div class="size-check" data-role="sizeCheck"></div>
+              <div class="fit-row" data-role="fitRow" style="display:none;">
+                <span>Inny sposób dopasowania:</span>
+                <button type="button" data-role="fitCrop">Przytnij górę i dół</button>
+                <button type="button" data-role="fitPad">Zmniejsz i dodaj boki</button>
+              </div>
               <div class="new-preview-wrap" data-role="newPreviewWrap">
                 <img data-role="newPreview" src="" alt="Nowy banner" />
-                <div class="label">Nowy banner (podgląd)</div>
+                <div class="label">Nowy banner — tak będzie wyglądał w stopce</div>
+                <label class="confirm-row" data-role="confirmRow" style="display:none;">
+                  <input type="checkbox" data-role="confirm" /> Podgląd wygląda dobrze: nic nie jest ucięte, tekst jest czytelny
+                </label>
               </div>
             </div>
             <div class="save-row">
@@ -472,6 +501,57 @@
     });
   };
 
+  // === Wymiary bannera ===
+  // Stopka pokazuje banner na szerokość 565 px. Stopki już wklejone do poczty
+  // mają wpisaną wysokość najwyżej 91 px, więc wyższy banner byłby w nich spłaszczony.
+  const BANNER = { w: 565, h: 91 };
+
+  const checkSize = (w, h) => {
+    const shownH = Math.round(h * BANNER.w / w);
+    if (w < BANNER.w - 5) return { ok: false, fit: false, msg: `${w} × ${h} px — za mały. Potrzebna szerokość to co najmniej ${BANNER.w} px, najlepiej ${BANNER.w * 2} px.` };
+    if (shownH > BANNER.h + 1) return { ok: false, fit: true, msg: `${w} × ${h} px — za wysoki. W stopce miałby ${shownH} px wysokości, a mieści się ${BANNER.h} px, więc byłby spłaszczony.` };
+    if (w < BANNER.w * 2) return { ok: true, msg: `${w} × ${h} px — wymiary dobre, ale na części ekranów może być lekko nieostry.` };
+    return { ok: true, msg: `${w} × ${h} px — wymiary dobre.` };
+  };
+
+  const showSize = (el, res) => {
+    el.className = "size-check " + (res.ok ? "ok" : "err");
+    el.textContent = (res.ok ? "✓ " : "⚠ ") + res.msg;
+  };
+
+  // Dopasowuje obraz do 1130 × 182 px bez zmiany proporcji treści.
+  // "crop" = obcina równo górę i dół; "pad" = zmniejsza i przedłuża kolory boków.
+  const fitBanner = (img, mode) => {
+    const iw = img.naturalWidth, ih = img.naturalHeight;
+    const W = BANNER.w * 2;
+    const H = mode === "scale" ? Math.round(ih * W / iw) : BANNER.h * 2;
+    const c = document.createElement("canvas");
+    c.width = W; c.height = H;
+    const ctx = c.getContext("2d");
+    ctx.imageSmoothingQuality = "high";
+    if (mode === "scale") {
+      ctx.drawImage(img, 0, 0, W, H);
+    } else if (mode === "crop") {
+      const sh = iw * H / W;
+      ctx.drawImage(img, 0, (ih - sh) / 2, iw, sh, 0, 0, W, H);
+    } else {
+      const dw = Math.round(iw * H / ih), x = Math.floor((W - dw) / 2);
+      ctx.drawImage(img, 0, 0, 1, ih, 0, 0, x + 1, H);
+      ctx.drawImage(img, iw - 1, 0, 1, ih, x + dw - 1, 0, W - x - dw + 1, H);
+      ctx.drawImage(img, x, 0, dw, H);
+    }
+    return c.toDataURL("image/png");
+  };
+
+  // Jak przerobić wgrany plik: null = zostaje bez zmian.
+  // Trochę za wysoki -> obcinamy górę i dół; dużo za wysoki -> boki, żeby nie uciąć treści.
+  const chooseFit = (w, h, res) => {
+    if (res.ok) return w > BANNER.w * 2 ? "scale" : null;
+    if (!res.fit) return null;
+    const cutShare = 1 - (w * BANNER.h / BANNER.w) / h;
+    return cutShare <= 0.15 ? "crop" : "pad";
+  };
+
   const wireCard = (card, slot, savedValue) => {
     const q = (role) => card.querySelector(`[data-role="${role}"]`);
     const previewImg = q("preview");
@@ -480,6 +560,54 @@
     const saveBtn = q("save");
     const statusEl = q("status");
     let saved = savedValue;
+    let source = null;      // wczytany plik (obraz), do dopasowania wymiarów
+    let newImage = "";      // data URL, który pójdzie do zapisu
+    let sizeOk = true;      // false = wybrany plik ma złe wymiary i blokuje zapis
+
+    const showCurrentSize = () => {
+      const w = previewImg.naturalWidth, h = previewImg.naturalHeight;
+      if (!w) return;
+      const res = checkSize(w, h);
+      card.classList.toggle("bad-size", !res.ok);
+      q("needsFix").style.display = res.ok ? "none" : "block";
+      q("currentSize").style.display = res.ok ? "" : "none";
+      showSize(q("currentSize"), res);
+      q("needsFixMsg").textContent = res.fit
+        ? `Teraz ma ${w} × ${h} px i w stopkach pracowników jest spłaszczany.`
+        : `Teraz ma ${w} × ${h} px i jest za mały. Wgraj większy plik.`;
+      q("fixCurrent").style.display = res.fit ? "" : "none";
+    };
+    previewImg.addEventListener("load", showCurrentSize);
+    if (previewImg.complete) showCurrentSize();
+
+    const setNewImage = (dataUrl, res, canFit, converted) => {
+      newImage = dataUrl;
+      q("confirm").checked = false;
+      q("confirmRow").style.display = converted ? "flex" : "none";
+      sizeOk = res.ok;
+      q("newPreview").src = dataUrl;
+      q("newPreviewWrap").style.display = "block";
+      showSize(q("sizeCheck"), res);
+      q("fitRow").style.display = canFit ? "flex" : "none";
+    };
+    const clearNewImage = () => {
+      source = null; currentFile = null; newImage = ""; sizeOk = true;
+      fileInput.value = "";
+      q("fileName").textContent = "nie wybrano";
+      q("newPreviewWrap").style.display = "none";
+      q("fitRow").style.display = "none";
+      q("sizeCheck").textContent = "";
+    };
+    const applyFit = (mode) => {
+      if (!source) return;
+      const how = { crop: "przycięto górę i dół", pad: "zmniejszono i dodano boki", scale: "zmniejszono" }[mode];
+      const H = mode === "scale" ? Math.round(source.naturalHeight * BANNER.w * 2 / source.naturalWidth) : BANNER.h * 2;
+      const msg = `Przerobiono z ${source.naturalWidth} × ${source.naturalHeight} na ${BANNER.w * 2} × ${H} px (${how}). Sprawdź podgląd i potwierdź.`;
+      setNewImage(fitBanner(source, mode), { ok: true, msg }, mode !== "scale", true);
+      statusEl.textContent = "";
+    };
+    q("fitCrop").addEventListener("click", () => applyFit("crop"));
+    q("fitPad").addEventListener("click", () => applyFit("pad"));
 
     // Brakujący plik (np. akcja Vetidesku, której jeszcze nie ma) — pokaż komunikat
     previewImg.addEventListener("error", () => {
@@ -506,17 +634,49 @@
       if (linkInput.value !== saved) markDirty(); else clearDirty();
     });
 
+    let currentFile = null; // ostatnio wybrany plik (chroni przed wyścigiem przy szybkiej zmianie)
+    const loadFile = (file, name) => {
+      currentFile = file;
+      q("fileName").textContent = name;
+      statusEl.textContent = "";
+      newImage = ""; sizeOk = false; // do czasu sprawdzenia wymiarów
+      return fileToDataUrl(file).then((dataUrl) => {
+        const im = new Image();
+        im.onload = () => {
+          if (currentFile !== file) return; // w międzyczasie wybrano inny plik
+          source = im;
+          const res = checkSize(im.naturalWidth, im.naturalHeight);
+          const mode = chooseFit(im.naturalWidth, im.naturalHeight, res);
+          // Przerobienie GIF-a zatrzymałoby animację, więc dobry GIF zostaje bez zmian.
+          if (mode && !(mode === "scale" && file.type === "image/gif")) applyFit(mode);
+          else setNewImage(dataUrl, res, false, false);
+          markDirty();
+        };
+        im.onerror = () => {
+          if (currentFile !== file) return;
+          clearNewImage();
+          showSize(q("sizeCheck"), { ok: false, msg: "Tego pliku nie da się otworzyć jako obrazu. Wybierz PNG lub JPG." });
+        };
+        im.src = dataUrl;
+      });
+    };
+
     fileInput.addEventListener("change", function () {
-      const file = this.files[0];
-      if (!file) return;
-      q("fileName").textContent = file.name;
-      const reader = new FileReader();
-      reader.onload = e => {
-        q("newPreview").src = e.target.result;
-        q("newPreviewWrap").style.display = "block";
-      };
-      reader.readAsDataURL(file);
-      markDirty();
+      if (this.files[0]) loadFile(this.files[0], this.files[0].name);
+    });
+
+    // Bierze grafikę, która jest już na serwerze, więc nie trzeba szukać pliku na dysku.
+    q("fixCurrent").addEventListener("click", async () => {
+      try {
+        const r = await fetch(previewImg.src);
+        if (!r.ok) throw new Error();
+        fileInput.value = "";
+        await loadFile(await r.blob(), "obecny banner");
+        q("newPreviewWrap").scrollIntoView({ behavior: "smooth", block: "center" });
+      } catch (e) {
+        statusEl.className = "status-msg err";
+        statusEl.textContent = "Nie udało się pobrać obecnego bannera. Wybierz plik z dysku.";
+      }
     });
 
     saveBtn.addEventListener("click", async () => {
@@ -527,6 +687,17 @@
         return;
       }
 
+      if (!sizeOk) {
+        statusEl.className = "status-msg err";
+        statusEl.textContent = "Banner ma złe wymiary — wybierz inny plik.";
+        return;
+      }
+      if (newImage && q("confirmRow").style.display !== "none" && !q("confirm").checked) {
+        statusEl.className = "status-msg err";
+        statusEl.textContent = "Sprawdź podgląd i zaznacz, że wygląda dobrze.";
+        return;
+      }
+
       statusEl.className = "status-msg loading";
       statusEl.textContent = "Zapisuję... (jeśli serwer spał, może potrwać ~30s)";
       saveBtn.disabled = true;
@@ -534,7 +705,7 @@
       try {
         const payload = { pin: userPin, brand: activeBrand };
         payload[slot.payloadKey] = value;
-        if (fileInput.files[0]) payload.image_base64 = await fileToBase64(fileInput.files[0]);
+        if (newImage) payload.image_base64 = newImage.split(",")[1];
 
         const r = await fetch(`${API_URL}${slot.endpoint}`, {
           method: "POST",
@@ -550,14 +721,12 @@
         if (!r.ok) throw new Error("Błąd serwera (" + r.status + ")");
 
         q("current").textContent = value;
-        if (fileInput.files[0]) {
+        if (newImage) {
           // Pokaż natychmiast uploadowany plik (z pamięci przeglądarki) — bez czekania na CDN
-          previewImg.src = await fileToDataUrl(fileInput.files[0]);
+          previewImg.src = newImage;
           previewImg.style.display = "";
           q("missing").style.display = "none";
-          fileInput.value = "";
-          q("fileName").textContent = "nie wybrano";
-          q("newPreviewWrap").style.display = "none";
+          clearNewImage();
         }
 
         saved = value;
@@ -593,13 +762,6 @@
     }
     renderCards();
   };
-
-  const fileToBase64 = (file) => new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = e => resolve(e.target.result.split(",")[1]);
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
 
   // Pełny data URL (do natychmiastowego pokazania uploadowanego obrazka bez czekania na CDN)
   const fileToDataUrl = (file) => new Promise((resolve, reject) => {
